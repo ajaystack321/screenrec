@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Simple Screen Recorder</title>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+<style>
+body{background:#0e1420;color:#edf2fa;font-family:system-ui,sans-serif;min-height:100vh}
+.app{max-width:900px}.panel{background:#182233;border:1px solid #2b3a50;border-radius:18px}
+.preview{background:#05080d;border:1px solid #34445c;border-radius:14px;min-height:240px;display:grid;place-items:center;overflow:hidden}
+.preview video{width:100%;max-height:480px;object-fit:contain}
+.timer{font-variant-numeric:tabular-nums;font-size:2.4rem;font-weight:700;letter-spacing:2px}
+.muted{color:#aab8cc}.btn{border-radius:10px}.status-dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#7c899b;margin-right:7px}
+.status-dot.live{background:#ff4b5c;box-shadow:0 0 0 5px #ff4b5c22}
+</style>
+</head>
+<body>
+<header class="border-bottom border-secondary">
+ <div class="container app py-3 d-flex justify-content-between align-items-center">
+  <div class="fw-semibold fs-5">Screen Recorder</div><span class="small muted">WebM recording</span>
+ </div>
+</header>
+<main class="container app py-4">
+ <div class="panel p-3 p-md-4 mb-3">
+  <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+   <div><div class="muted small">RECORDING TIME</div><div class="timer" id="timer">00:00:00</div></div>
+   <div class="text-end"><span class="status-dot" id="dot"></span><span id="status">Ready to record</span></div>
+  </div>
+  <hr class="border-secondary my-4">
+  <h5 class="mb-3">Recording settings</h5>
+  <div class="row g-3">
+   <div class="col-12 col-md-6">
+    <label class="form-label">Microphone</label>
+    <select class="form-select bg-dark text-light border-secondary" id="mic">
+     <option value="on" selected>Record microphone</option><option value="off">Microphone off</option>
+    </select>
+   </div>
+   <div class="col-12 col-md-6">
+    <label class="form-label">Screen / system audio</label>
+    <div class="form-control bg-dark text-light border-secondary">Choose “Share tab audio” / “Share system audio” in browser dialog</div>
+   </div>
+  </div>
+  <div class="d-flex flex-wrap gap-2 mt-4">
+   <button id="start" class="btn btn-danger px-4">● Start recording</button>
+   <button id="pause" class="btn btn-warning px-4" disabled>Ⅱ Pause</button>
+   <button id="stop" class="btn btn-outline-light px-4" disabled>■ Stop</button>
+  </div>
+  <div class="small muted mt-3">Start दबाने पर browser में स्क्रीन, window या tab चुनें। Audio share का विकल्प उपलब्ध हो तो उसे चालू करें।</div>
+ </div>
+
+ <div class="panel p-3 p-md-4 mb-3">
+  <div class="d-flex justify-content-between align-items-center mb-3"><h5 class="mb-0">Screen preview</h5><span class="small muted" id="previewLabel">No active recording</span></div>
+  <div class="preview" id="liveBox"><div class="text-center muted p-4"><div class="fs-1 mb-2">▣</div>Recording शुरू करने के बाद preview यहां दिखेगा</div></div>
+ </div>
+
+ <div class="panel p-3 p-md-4">
+  <h5 class="mb-3">Recorded video</h5>
+  <video id="result" controls playsinline class="w-100 rounded" hidden></video>
+  <div id="noResult" class="small muted">आपकी recording पूरी होने के बाद यहां play और download कर सकेंगे।</div>
+  <a id="download" class="btn btn-success mt-3 px-4" hidden download="screen-recording.webm">Download WebM</a>
+ </div>
+ <p class="small muted mt-3 mb-0">ध्यान दें: Screen Capture API के लिए HTTPS या localhost और browser permission जरूरी है। iPhone/कुछ mobile browsers में screen recording API उपलब्ध नहीं होती।</p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let displayStream=null,micStream=null,mixedStream=null,recorder=null,chunks=[],audioCtx=null,startedAt=0,elapsedBeforePause=0,tick=null,previewURL=null,resultURL=null;
+function timeText(ms){let s=Math.floor(ms/1000),h=Math.floor(s/3600),m=Math.floor((s%3600)/60),r=s%60;return [h,m,r].map(n=>String(n).padStart(2,'0')).join(':')}
+function setStatus(text,live=false){$('status').textContent=text;$('dot').classList.toggle('live',live)}
+function elapsed(){return elapsedBeforePause+(recorder&&recorder.state==='recording'?Date.now()-startedAt:0)}
+function startClock(){clearInterval(tick);tick=setInterval(()=>$('timer').textContent=timeText(elapsed()),250)}
+function stopClock(){clearInterval(tick);$('timer').textContent=timeText(elapsed())}
+async function startRecording(){
+ try{
+  if(!navigator.mediaDevices?.getDisplayMedia)throw new Error('इस browser में screen recording supported नहीं है। Chrome/Edge desktop आज़माएं।');
+  displayStream=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:30},audio:true});
+  let tracks=[...displayStream.getVideoTracks()];
+  if($('mic').value==='on'){
+   try{micStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}})}catch(e){throw new Error('Microphone permission नहीं मिली: '+e.message)}
+  }
+  const audioTracks=[...displayStream.getAudioTracks(),...(micStream?micStream.getAudioTracks():[])];
+  if(audioTracks.length){
+   audioCtx=new (window.AudioContext||window.webkitAudioContext)();
+   const destination=audioCtx.createMediaStreamDestination();
+   for(const track of audioTracks){
+    const source=audioCtx.createMediaStreamSource(new MediaStream([track]));
+    source.connect(destination);
+   }
+   tracks.push(...destination.stream.getAudioTracks());
+  }
+  mixedStream=new MediaStream(tracks);
+  const mime=['video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'].find(t=>MediaRecorder.isTypeSupported(t));
+  recorder=new MediaRecorder(mixedStream,{mimeType:mime||'video/webm'});
+  chunks=[];
+  recorder.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
+  recorder.onerror=e=>setStatus('Recording error: '+(e.error?.message||'unknown'));
+  recorder.onstop=finishRecording;
+  recorder.start(1000);startedAt=Date.now();elapsedBeforePause=0;startClock();
+  $('liveBox').innerHTML='<video id="liveVideo" autoplay muted playsinline></video>';
+  $('liveVideo').srcObject=displayStream;
+  $('previewLabel').textContent='Recording live';
+  $('start').disabled=true;$('pause').disabled=false;$('stop').disabled=false;
+  setStatus('Recording',true);
+  displayStream.getVideoTracks()[0].addEventListener('ended',()=>{if(recorder&&recorder.state!=='inactive')stopRecording()});
+ }catch(e){cleanupStreams();setStatus(e.message||'Could not start recording');}
+}
+function pauseRecording(){
+ if(!recorder)return;
+ if(recorder.state==='recording'){elapsedBeforePause+=Date.now()-startedAt;recorder.pause();$('pause').textContent='▶ Resume';setStatus('Paused');}
+ else if(recorder.state==='paused'){startedAt=Date.now();recorder.resume();$('pause').textContent='Ⅱ Pause';setStatus('Recording',true);}
+}
+function stopRecording(){if(recorder&&recorder.state!=='inactive'){if(recorder.state==='paused')recorder.resume();recorder.stop();} $('stop').disabled=true;$('pause').disabled=true;stopClock();setStatus('Saving recording…')}
+function cleanupStreams(){[displayStream,micStream,mixedStream].forEach(s=>s?.getTracks().forEach(t=>t.stop()));displayStream=micStream=mixedStream=null;if(audioCtx){audioCtx.close().catch(()=>{});audioCtx=null}}
+function finishRecording(){
+ const blob=new Blob(chunks,{type:recorder.mimeType||'video/webm'});
+ if(resultURL)URL.revokeObjectURL(resultURL);resultURL=URL.createObjectURL(blob);
+ $('result').src=resultURL;$('result').hidden=false;$('noResult').hidden=true;
+ $('download').href=resultURL;$('download').hidden=false;
+ $('start').disabled=false;$('pause').disabled=true;$('stop').disabled=true;$('pause').textContent='Ⅱ Pause';
+ $('liveBox').innerHTML='<div class="text-center muted p-4">Recording complete</div>';$('previewLabel').textContent='Recording finished';
+ cleanupStreams();setStatus('Recording saved');stopClock();
+}
+$('start').addEventListener('click',startRecording);
+$('pause').addEventListener('click',pauseRecording);
+$('stop').addEventListener('click',stopRecording);
+$('download').addEventListener('click',()=>{$('download').download='screen-recording-'+new Date().toISOString().replace(/[:.]/g,'-')+'.webm'});
+</script>
+</body>
+</html>
