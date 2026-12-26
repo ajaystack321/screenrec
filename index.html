@@ -1,4 +1,4 @@
-<!doctype html>
+<!-- <!doctype html>
 <html lang="hi">
 <head>
 <meta charset="utf-8">
@@ -125,5 +125,656 @@ $('pause').addEventListener('click',pauseRecording);
 $('stop').addEventListener('click',stopRecording);
 $('download').addEventListener('click',()=>{$('download').download='screen-recording-'+new Date().toISOString().replace(/[:.]/g,'-')+'.webm'});
 </script>
+</body>
+</html> -->
+
+
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Professional Screen Recorder</title>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+
+<style>
+body {
+  background:#0e1420;
+  color:#edf2fa;
+  font-family:system-ui,sans-serif;
+  min-height:100vh;
+}
+.app {max-width:950px}
+.panel {
+  background:#182233;
+  border:1px solid #2b3a50;
+  border-radius:18px;
+}
+.preview {
+  background:#05080d;
+  border:1px solid #34445c;
+  border-radius:14px;
+  min-height:240px;
+  display:grid;
+  place-items:center;
+  overflow:hidden;
+}
+.preview video {
+  width:100%;
+  max-height:480px;
+  object-fit:contain;
+}
+.timer {
+  font-variant-numeric:tabular-nums;
+  font-size:2.4rem;
+  font-weight:700;
+  letter-spacing:2px;
+}
+.muted {color:#aab8cc}
+.btn {border-radius:10px}
+.status-dot {
+  display:inline-block;
+  width:9px;
+  height:9px;
+  border-radius:50%;
+  background:#7c899b;
+  margin-right:7px;
+}
+.status-dot.live {
+  background:#ff4b5c;
+  box-shadow:0 0 0 5px #ff4b5c22;
+}
+.form-select {
+  color-scheme:dark;
+}
+</style>
+</head>
+
+<body>
+
+<header class="border-bottom border-secondary">
+  <div class="container app py-3 d-flex justify-content-between align-items-center">
+    <div class="fw-semibold fs-5">Screen Recorder Pro</div>
+    <span class="small muted">WebM Recording</span>
+  </div>
+</header>
+
+<main class="container app py-4">
+
+  <div class="panel p-3 p-md-4 mb-3">
+
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+      <div>
+        <div class="muted small">RECORDING TIME</div>
+        <div class="timer" id="timer">00:00:00</div>
+      </div>
+
+      <div class="text-end">
+        <span class="status-dot" id="dot"></span>
+        <span id="status">Ready to record</span>
+      </div>
+    </div>
+
+    <hr class="border-secondary my-4">
+
+    <h5 class="mb-3">Recording settings</h5>
+
+    <div class="row g-3">
+
+      <div class="col-12 col-md-6">
+        <label class="form-label">Microphone</label>
+        <select class="form-select bg-dark text-light border-secondary" id="mic">
+          <option value="on" selected>Record microphone</option>
+          <option value="off">Microphone off</option>
+        </select>
+      </div>
+
+      <div class="col-12 col-md-6">
+        <label class="form-label">Video quality</label>
+        <select class="form-select bg-dark text-light border-secondary" id="quality">
+          <option value="30">30 FPS - Recommended</option>
+          <option value="60">60 FPS - High performance</option>
+        </select>
+      </div>
+
+    </div>
+
+    <div class="d-flex flex-wrap gap-2 mt-4">
+      <button id="start" class="btn btn-danger px-4">
+        ● Start recording
+      </button>
+
+      <button id="pause" class="btn btn-warning px-4" disabled>
+        Ⅱ Pause
+      </button>
+
+      <button id="stop" class="btn btn-outline-light px-4" disabled>
+        ■ Stop
+      </button>
+    </div>
+
+    <div class="small muted mt-3">
+      Screen share karte waqt browser mein system audio ka option available ho
+      to use enable karein. Tab audio ke liye Share tab audio select karein.
+    </div>
+
+  </div>
+
+
+  <div class="panel p-3 p-md-4 mb-3">
+
+    <div class="d-flex justify-content-between align-items-center mb-3">
+      <h5 class="mb-0">Screen preview</h5>
+      <span class="small muted" id="previewLabel">No active recording</span>
+    </div>
+
+    <div class="preview" id="liveBox">
+      <div class="text-center muted p-4">
+        <div class="fs-1 mb-2">▣</div>
+        Recording start karne ke baad preview yahan dikhega.
+      </div>
+    </div>
+
+  </div>
+
+
+  <div class="panel p-3 p-md-4">
+
+    <h5 class="mb-3">Recorded video</h5>
+
+    <video
+      id="result"
+      controls
+      playsinline
+      class="w-100 rounded"
+      hidden>
+    </video>
+
+    <div id="noResult" class="small muted">
+      Recording complete hone ke baad video yahan dikhega.
+    </div>
+
+    <a
+      id="download"
+      class="btn btn-success mt-3 px-4"
+      hidden
+      download="screen-recording.webm">
+      Download WebM
+    </a>
+
+  </div>
+
+  <p class="small muted mt-3 mb-0">
+    Screen recording ke liye HTTPS ya localhost zaroori hai.
+    Browser aur device ke hisaab se system audio aur FPS support alag ho sakta hai.
+  </p>
+
+</main>
+
+
+<script>
+const $ = id => document.getElementById(id);
+
+let displayStream = null;
+let micStream = null;
+let mixedStream = null;
+let recorder = null;
+let audioCtx = null;
+
+let chunks = [];
+let startedAt = 0;
+let elapsedBeforePause = 0;
+let tick = null;
+
+let resultURL = null;
+let isFinishing = false;
+
+
+// Timer
+function timeText(ms) {
+  let s = Math.floor(ms / 1000);
+  let h = Math.floor(s / 3600);
+  let m = Math.floor((s % 3600) / 60);
+  let r = s % 60;
+
+  return [h,m,r]
+    .map(n => String(n).padStart(2,'0'))
+    .join(':');
+}
+
+function elapsed() {
+  return elapsedBeforePause +
+    (recorder && recorder.state === 'recording'
+      ? Date.now() - startedAt
+      : 0);
+}
+
+function startClock() {
+  clearInterval(tick);
+
+  tick = setInterval(() => {
+    $('timer').textContent = timeText(elapsed());
+  }, 200);
+}
+
+function stopClock() {
+  clearInterval(tick);
+  $('timer').textContent = timeText(elapsed());
+}
+
+
+// Status
+function setStatus(text, live = false) {
+  $('status').textContent = text;
+  $('dot').classList.toggle('live', live);
+}
+
+
+// Select supported recording format
+function getSupportedMimeType() {
+  const formats = [
+    'video/webm;codecs=vp9,opus',
+    'video/webm;codecs=vp8,opus',
+    'video/webm'
+  ];
+
+  return formats.find(type =>
+    MediaRecorder.isTypeSupported(type)
+  ) || '';
+}
+
+
+// Audio mixing
+async function createMixedAudio(audioTracks) {
+
+  audioCtx = new (
+    window.AudioContext ||
+    window.webkitAudioContext
+  )({
+    latencyHint: 'interactive'
+  });
+
+  // Browser audio context ko activate karein
+  await audioCtx.resume();
+
+  const destination = audioCtx.createMediaStreamDestination();
+
+  // Audio ko control karne ke liye compressor
+  const compressor = audioCtx.createDynamicsCompressor();
+
+  compressor.threshold.value = -18;
+  compressor.knee.value = 20;
+  compressor.ratio.value = 4;
+  compressor.attack.value = 0.005;
+  compressor.release.value = 0.15;
+
+  compressor.connect(destination);
+
+  audioTracks.forEach(track => {
+
+    const source = audioCtx.createMediaStreamSource(
+      new MediaStream([track])
+    );
+
+    const gain = audioCtx.createGain();
+
+    // Dono audio sources ka volume balance
+    gain.gain.value = 0.8;
+
+    source.connect(gain);
+    gain.connect(compressor);
+
+  });
+
+  return destination.stream.getAudioTracks();
+}
+
+
+// Start recording
+async function startRecording() {
+
+  try {
+
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      throw new Error(
+        'Screen recording supported nahi hai. Chrome ya Edge desktop use karein.'
+      );
+    }
+
+    if (!window.MediaRecorder) {
+      throw new Error('MediaRecorder supported nahi hai.');
+    }
+
+    $('start').disabled = true;
+    setStatus('Screen select karein...');
+
+    // Screen capture
+    displayStream = await navigator.mediaDevices.getDisplayMedia({
+      video: {
+        frameRate: {
+          ideal: Number($('quality').value)
+        }
+      },
+      audio: true
+    });
+
+    // Microphone capture
+    if ($('mic').value === 'on') {
+
+      try {
+
+        micStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true
+          }
+        });
+
+      } catch (error) {
+
+        throw new Error(
+          'Microphone permission nahi mili: ' + error.message
+        );
+
+      }
+
+    }
+
+    const audioTracks = [
+      ...displayStream.getAudioTracks(),
+      ...(micStream ? micStream.getAudioTracks() : [])
+    ];
+
+    const videoTracks = displayStream.getVideoTracks();
+
+    if (!videoTracks.length) {
+      throw new Error('Screen video track nahi mila.');
+    }
+
+    // Audio ko ek hi synchronized track mein mix karein
+    let mixedAudioTracks = [];
+
+    if (audioTracks.length) {
+      mixedAudioTracks = await createMixedAudio(audioTracks);
+    }
+
+    // Final stream: one video track + one mixed audio track
+    mixedStream = new MediaStream([
+      ...videoTracks,
+      ...mixedAudioTracks
+    ]);
+
+    const mimeType = getSupportedMimeType();
+
+    const options = {
+      videoBitsPerSecond: 6000000,
+      audioBitsPerSecond: 160000
+    };
+
+    if (mimeType) {
+      options.mimeType = mimeType;
+    }
+
+    recorder = new MediaRecorder(mixedStream, options);
+
+    chunks = [];
+    isFinishing = false;
+
+    // Recording data collect karein
+    recorder.ondataavailable = event => {
+
+      if (event.data && event.data.size > 0) {
+        chunks.push(event.data);
+      }
+
+    };
+
+    recorder.onerror = event => {
+      setStatus(
+        'Recording error: ' +
+        (event.error?.message || 'Unknown error')
+      );
+    };
+
+    recorder.onstop = finishRecording;
+
+    // IMPORTANT:
+    // Timeslice intentionally remove kiya gaya hai.
+    // Browser recording ko continuous session mein collect karega.
+    recorder.start();
+
+    startedAt = Date.now();
+    elapsedBeforePause = 0;
+
+    startClock();
+
+    // Live preview
+    $('liveBox').innerHTML =
+      '<video id="liveVideo" autoplay muted playsinline></video>';
+
+    $('liveVideo').srcObject = displayStream;
+
+    $('previewLabel').textContent = 'Recording live';
+
+    $('start').disabled = true;
+    $('pause').disabled = false;
+    $('stop').disabled = false;
+
+    setStatus('Recording', true);
+
+    // User sharing stop kare to recording bhi stop ho
+    displayStream.getVideoTracks()[0].addEventListener(
+      'ended',
+      () => {
+        stopRecording();
+      },
+      { once: true }
+    );
+
+  } catch (error) {
+
+    cleanupStreams();
+
+    $('start').disabled = false;
+    $('pause').disabled = true;
+    $('stop').disabled = true;
+
+    setStatus(error.message || 'Recording start nahi ho payi.');
+
+  }
+
+}
+
+
+// Pause / Resume
+async function pauseRecording() {
+
+  if (!recorder) return;
+
+  if (recorder.state === 'recording') {
+
+    elapsedBeforePause += Date.now() - startedAt;
+
+    recorder.pause();
+
+    $('pause').textContent = '▶ Resume';
+
+    setStatus('Paused');
+
+  } else if (recorder.state === 'paused') {
+
+    try {
+
+      if (audioCtx && audioCtx.state === 'suspended') {
+        await audioCtx.resume();
+      }
+
+      startedAt = Date.now();
+
+      recorder.resume();
+
+      $('pause').textContent = 'Ⅱ Pause';
+
+      setStatus('Recording', true);
+
+    } catch (error) {
+
+      setStatus('Resume error: ' + error.message);
+
+    }
+
+  }
+
+}
+
+
+// Stop
+function stopRecording() {
+
+  if (!recorder || recorder.state === 'inactive') return;
+
+  if (recorder.state === 'paused') {
+    recorder.resume();
+  }
+
+  $('stop').disabled = true;
+  $('pause').disabled = true;
+
+  stopClock();
+
+  setStatus('Saving recording...');
+
+  // stop event ke baad final dataavailable event aayega
+  recorder.stop();
+
+}
+
+
+// Save recording
+function finishRecording() {
+
+  if (isFinishing) return;
+
+  isFinishing = true;
+
+  const mimeType = recorder.mimeType || 'video/webm';
+
+  const blob = new Blob(chunks, {
+    type: mimeType
+  });
+
+  if (!blob.size) {
+
+    setStatus('Recording file empty hai.');
+
+    cleanupStreams();
+
+    $('start').disabled = false;
+
+    return;
+
+  }
+
+  if (resultURL) {
+    URL.revokeObjectURL(resultURL);
+  }
+
+  resultURL = URL.createObjectURL(blob);
+
+  $('result').src = resultURL;
+  $('result').hidden = false;
+
+  $('noResult').hidden = true;
+
+  $('download').href = resultURL;
+  $('download').hidden = false;
+
+  $('download').download =
+    'screen-recording-' +
+    new Date().toISOString().replace(/[:.]/g,'-') +
+    '.webm';
+
+  $('start').disabled = false;
+  $('pause').disabled = true;
+  $('stop').disabled = true;
+
+  $('pause').textContent = 'Ⅱ Pause';
+
+  $('liveBox').innerHTML =
+    '<div class="text-center muted p-4">Recording complete</div>';
+
+  $('previewLabel').textContent = 'Recording finished';
+
+  cleanupStreams();
+
+  setStatus('Recording saved');
+
+  stopClock();
+
+}
+
+
+// Cleanup
+function cleanupStreams() {
+
+  [
+    displayStream,
+    micStream,
+    mixedStream
+  ].forEach(stream => {
+
+    if (stream) {
+      stream.getTracks().forEach(track => {
+        track.stop();
+      });
+    }
+
+  });
+
+  displayStream = null;
+  micStream = null;
+  mixedStream = null;
+
+  if (audioCtx) {
+
+    const oldContext = audioCtx;
+    audioCtx = null;
+
+    oldContext.close().catch(() => {});
+
+  }
+
+}
+
+
+// Buttons
+$('start').addEventListener(
+  'click',
+  startRecording
+);
+
+$('pause').addEventListener(
+  'click',
+  pauseRecording
+);
+
+$('stop').addEventListener(
+  'click',
+  stopRecording
+);
+
+
+// Clean up old video URL when leaving
+window.addEventListener('beforeunload', () => {
+
+  if (resultURL) {
+    URL.revokeObjectURL(resultURL);
+  }
+
+});
+
+</script>
+
 </body>
 </html>
